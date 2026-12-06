@@ -5,5 +5,5 @@ window.SKYLINE_CONFIG = {
   // Optional fallback: Direct Google Identity Services Client ID
   GOOGLE_CLIENT_ID: "",
   // Emails that automatically unlock the "Host Console" (Admin mode)
-  ADMIN_EMAILS: ["admin@skyline.test"]
+  ADMIN_EMAILS: ["rassmier72@gmail.com", "admin@skyline.test"]
 };
