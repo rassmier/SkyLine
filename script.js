@@ -189,14 +189,37 @@ function normalizeLocation(l) {
 async function syncFromSupabase(rerender = false) {
   if (!SUPA) return false;
   try {
-    const [liR, bkR, msR, prR] = await Promise.all([
+    const [liR, bkR, msR, prR, stR] = await Promise.all([
       SUPA.from('listings').select('*').order('id'),
       SUPA.from('bookings').select('*').order('id', { ascending: false }),
       SUPA.from('messages').select('*').order('id'),
-      SUPA.from('profiles').select('*').order('created_at', { ascending: false })
+      SUPA.from('profiles').select('*').order('created_at', { ascending: false }),
+      SUPA.from('site_settings').select('*').eq('id', 1).maybeSingle()
     ]);
     if (liR.error) { SUPA_OK = false; return false; }
     SUPA_OK = true;
+    if (stR && !stR.error && stR.data) {
+      const r = stR.data;
+      if (!S.settings) S.settings = {};
+      S.settings.contact = {
+        name: r.admin_name || contactCfg().name,
+        phone: r.admin_phone || contactCfg().phone,
+        landline: r.admin_landline || contactCfg().landline,
+        email: r.admin_email || contactCfg().email,
+        office: r.office_address || contactCfg().office,
+        hours: r.support_hours || contactCfg().hours
+      };
+      S.settings.payment = {
+        gcashNumber: r.gcash_number || paymentCfg().gcashNumber,
+        gcashName: r.gcash_name || paymentCfg().gcashName,
+        mayaNumber: r.maya_number || paymentCfg().mayaNumber,
+        mayaName: r.maya_name || paymentCfg().mayaName,
+        bankName: r.bank_name || paymentCfg().bankName,
+        bankAccountName: r.bank_account_name || paymentCfg().bankAccountName,
+        bankAccountNumber: r.bank_account_number || paymentCfg().bankAccountNumber,
+        paymongoLink: r.paymongo_link || ''
+      };
+    }
     if (liR.data && liR.data.length) {
       S.listings = liR.data.map(l => ({
         ...l,
@@ -253,6 +276,7 @@ function initRealtime() {
     const refresh = () => { clearTimeout(_rtTimer); _rtTimer = setTimeout(() => syncFromSupabase(true), 250); };
     SUPA_RT = SUPA.channel('skyline-clean-rt')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'site_settings' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'listings' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, refresh)
@@ -1143,12 +1167,35 @@ function renderAdminSettings() {
       </div>
       <label>Optional PayMongo Checkout URL</label>
       <input name="paymongoLink" type="url" value="${E(p.paymongoLink || '')}" placeholder="https://pm.link/...">
-      <div class="pay-note">Saved instantly on this device. To apply across all visitors, also update <code>config.js</code>.</div>
+      <div class="pay-note">Saved to Supabase <code>site_settings</code> and synced live to all visitors.</div>
       <div style="margin-top:14px;display:flex;justify-content:flex-end">
         <button type="submit" class="btn">Save Payment Accounts</button>
       </div>
     </form>
   </div>`;
+}
+
+function syncSiteSettingsToSupabase() {
+  const c = contactCfg(), p = paymentCfg();
+  dbWrite(sb => sb.from('site_settings').upsert({
+    id: 1,
+    city: cfg().CITY || 'Cebu City, Philippines',
+    admin_name: c.name,
+    admin_phone: c.phone,
+    admin_landline: c.landline,
+    admin_email: c.email,
+    office_address: c.office,
+    support_hours: c.hours,
+    gcash_number: p.gcashNumber,
+    gcash_name: p.gcashName,
+    maya_number: p.mayaNumber,
+    maya_name: p.mayaName,
+    bank_name: p.bankName,
+    bank_account_name: p.bankAccountName,
+    bank_account_number: p.bankAccountNumber,
+    paymongo_link: p.paymongoLink || '',
+    updated_at: new Date().toISOString()
+  }, { onConflict: 'id' }));
 }
 
 function saveContactSettings(ev) {
@@ -1164,6 +1211,7 @@ function saveContactSettings(ev) {
     hours: String(fd.get('hours') || '').trim()
   };
   saveLocal();
+  syncSiteSettingsToSupabase();
   render();
   showToast('Admin contact details saved');
 }
@@ -1183,6 +1231,7 @@ function savePaymentSettings(ev) {
     paymongoLink: String(fd.get('paymongoLink') || '').trim()
   };
   saveLocal();
+  syncSiteSettingsToSupabase();
   render();
   showToast('Online payment accounts saved');
 }
