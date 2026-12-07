@@ -15,7 +15,7 @@ const nid=a=>Math.max(0,...a.map(x=>x.id))+1;
 /* ==========================================================================
    ARCHITECTURAL 2.5D FLOOR PLAN CATALOG & INLINE SVG ENGINE
    ========================================================================== */
-const PHOTO_FALLBACK="data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#141418"/><rect x="40" y="40" width="720" height="420" rx="8" fill="none" stroke="#2a2a32" stroke-width="2"/><text x="400" y="242" text-anchor="middle" fill="#D8B878" font-family="sans-serif" font-size="14" letter-spacing="4">SKYLINE RESIDENCES</text><text x="400" y="270" text-anchor="middle" fill="#71717A" font-family="sans-serif" font-size="12">Architectural Interior Preview</text></svg>');
+const PHOTO_FALLBACK="data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#141418"/><rect x="40" y="40" width="720" height="420" rx="8" fill="none" stroke="#2a2a32" stroke-width="2"/><text x="400" y="242" text-anchor="middle" fill="#D8B878" font-family="sans-serif" font-size="14" letter-spacing="4">SKYLINE CEBU RESIDENCES</text><text x="400" y="270" text-anchor="middle" fill="#71717A" font-family="sans-serif" font-size="12">Architectural Interior Preview</text></svg>');
 
 const INTERIOR_PHOTOS={
   living1:{url:'https://images.unsplash.com/photo-1705321963943-de94bb3f0dd3?auto=format&fit=crop&w=1400&q=82',title:'Living Lounge',caption:'Floor-to-ceiling twilight glazing with warm recessed architectural lighting'},
@@ -35,7 +35,7 @@ const PLAN_CATALOG={
     name:'1BR Skyline Corner Suite',
     shortName:'1BR Corner Suite',
     sqft:845,beds:1,baths:1,
-    defaultExposure:'West Skyline',
+    defaultExposure:'Cebu IT Park & Tops View',
     defaultFurnished:'Semi-Furnished',
     defaultParking:'1 Underground Stall',
     defaultAmenities:['Private Corner Balcony','Quartz Kitchen Island','Separate Tub & Glass Shower','In-Suite Laundry Room','Walk-In Closet','Floor-to-Ceiling Glass'],
@@ -55,7 +55,7 @@ const PLAN_CATALOG={
     name:'Executive Compact 1BR',
     shortName:'Compact 1BR',
     sqft:590,beds:1,baths:1,
-    defaultExposure:'Courtyard Garden',
+    defaultExposure:'Banilad Garden Courtyard',
     defaultFurnished:'Furnished',
     defaultParking:'Bike Locker + Street Permit',
     defaultAmenities:['Marble Galley Kitchen','Walk-In Glass Shower','In-Suite Stacked Laundry','Panoramic South Glazing','Smart Entry Lock'],
@@ -74,7 +74,7 @@ const PLAN_CATALOG={
     name:'1BR Grand Terrace Residence',
     shortName:'1BR Grand Terrace',
     sqft:760,beds:1,baths:1,
-    defaultExposure:'South Harbor',
+    defaultExposure:'South Cebu & Mactan Channel',
     defaultFurnished:'Unfurnished',
     defaultParking:'1 Underground Stall',
     defaultAmenities:['22 ft Panoramic Terrace','Peninsula Kitchen + Barstools','In-Suite Laundry Alcove','Deep Soaking Tub','Wide-Plank Oak Floors'],
@@ -93,7 +93,7 @@ const PLAN_CATALOG={
     name:'2BR Penthouse Suite',
     shortName:'2BR Penthouse',
     sqft:1240,beds:2,baths:2,
-    defaultExposure:'Panoramic Corner',
+    defaultExposure:'Panoramic Cebu Skyline',
     defaultFurnished:'Semi-Furnished',
     defaultParking:'2 Underground Stalls',
     defaultAmenities:['Wrap-Around Corner Terrace','2 Full Baths + Double Vanity','Chef\u2019s Island Kitchen','Primary + Guest/Office Suite','2 Underground Parking Stalls','Private Smart Climate Zones'],
