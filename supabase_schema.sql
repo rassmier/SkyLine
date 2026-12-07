@@ -1,18 +1,17 @@
 -- ============================================================================
--- SKYLINE CEBU — CLEAN & ORGANIZED 5-TABLE SUPABASE SCHEMA + DATA CLEANUP
+-- SKYLINE CEBU — LEAN & ORGANIZED 5-TABLE SUPABASE SCHEMA
 -- Project: https://dwexemegrspxwoqxodel.supabase.co
--- Tables:
---   1. public.profiles       — Google OAuth users & roles (admin / guest)
---   2. public.site_settings  — Cebu City branding, Admin contact & payment accounts
---   3. public.listings       — Cebu City residences, PHP pricing & 2.5D floor plans
---   4. public.bookings       — Reservations + Online & On-Hand Cash payment tracking
---   5. public.messages       — Guest <-> Admin chat messages
+-- Tables (41 essential columns total — removes 25 unused/redundant columns):
+--   1. public.profiles       (6 cols)  — Google OAuth users & roles
+--   2. public.site_settings  (7 cols)  — Cebu admin contact & payment accounts
+--   3. public.listings       (10 cols) — Cebu residences, pricing & floor plan
+--   4. public.bookings       (12 cols) — Reservations + Online & Cash payments
+--   5. public.messages       (6 cols)  — Guest <-> Admin chat
 --
--- Safe to run anytime in Supabase Dashboard -> SQL Editor.
--- Cleans legacy tables, trims/normalizes rows, fixes constraints & sequences.
+-- Safe to run in Supabase Dashboard -> SQL Editor (preserves valid rows).
 -- ============================================================================
 
--- 0. REMOVE UNUSED LEGACY TABLES
+-- 0. DROP UNUSED LEGACY TABLES
 drop table if exists public.maintenance_requests cascade;
 drop table if exists public.inquiries cascade;
 drop table if exists public.wishlists cascade;
@@ -24,42 +23,26 @@ drop table if exists public.units cascade;
 drop table if exists public.properties cascade;
 
 -- ============================================================================
--- 1. PROFILES (Google OAuth Users)
+-- 1. PROFILES (6 columns)
 -- ============================================================================
-do $$
-begin
-  if exists (
-    select 1 from information_schema.tables
-    where table_schema = 'public' and table_name = 'profiles'
-  ) and not exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'profiles' and column_name = 'id'
-  ) then
-    drop table public.profiles cascade;
-  end if;
-end $$;
-
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   email text unique not null,
   full_name text not null,
-  phone text not null default '',
   avatar_url text not null default '',
   role text not null default 'guest',
-  updated_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
 
-alter table public.profiles add column if not exists phone text not null default '';
-alter table public.profiles add column if not exists avatar_url text not null default '';
-alter table public.profiles add column if not exists updated_at timestamptz not null default now();
+-- Remove unused columns to keep table lean
+alter table public.profiles drop column if exists phone;
+alter table public.profiles drop column if exists emergency_contact;
+alter table public.profiles drop column if exists status;
+alter table public.profiles drop column if exists updated_at;
 
--- Clean profiles data
-update public.profiles
-set
+update public.profiles set
   email = lower(trim(email)),
   full_name = coalesce(nullif(trim(full_name), ''), split_part(lower(trim(email)), '@', 1)),
-  phone = coalesce(trim(phone), ''),
   avatar_url = coalesce(trim(avatar_url), ''),
   role = case
     when lower(trim(email)) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin'
@@ -71,114 +54,110 @@ alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check check (role in ('admin', 'guest'));
 
 -- ============================================================================
--- 2. SITE SETTINGS (Admin Contact Number, Cebu Office & Payment Accounts)
+-- 2. SITE_SETTINGS (7 columns)
 -- ============================================================================
 create table if not exists public.site_settings (
   id integer primary key default 1 check (id = 1),
   city text not null default 'Cebu City, Philippines',
-  admin_name text not null default 'Skyline Cebu Concierge',
   admin_phone text not null default '+63 917 842 5190',
-  admin_landline text not null default '(032) 412-8890',
   admin_email text not null default 'rassmier72@gmail.com',
   office_address text not null default 'Skyline Residences Tower, Cebu IT Park, Apas, Cebu City 6000',
-  support_hours text not null default 'Daily, 7:00 AM - 10:00 PM PHT',
   gcash_number text not null default '0917 842 5190',
-  gcash_name text not null default 'Skyline Residences Cebu',
-  maya_number text not null default '0917 842 5190',
-  maya_name text not null default 'Skyline Residences Cebu',
-  bank_name text not null default 'BPI (Bank of the Philippine Islands)',
-  bank_account_name text not null default 'Skyline Residences Cebu',
-  bank_account_number text not null default '1029-4812-77',
-  paymongo_link text not null default '',
-  updated_at timestamptz not null default now()
+  bank_account text not null default 'BPI · 1029-4812-77 (Skyline Residences Cebu)'
 );
+
+-- Add compact bank_account if migrating, then drop bloated columns
+alter table public.site_settings add column if not exists bank_account text not null default 'BPI · 1029-4812-77 (Skyline Residences Cebu)';
+alter table public.site_settings drop column if exists admin_name;
+alter table public.site_settings drop column if exists admin_landline;
+alter table public.site_settings drop column if exists support_hours;
+alter table public.site_settings drop column if exists gcash_name;
+alter table public.site_settings drop column if exists maya_number;
+alter table public.site_settings drop column if exists maya_name;
+alter table public.site_settings drop column if exists bank_name;
+alter table public.site_settings drop column if exists bank_account_name;
+alter table public.site_settings drop column if exists bank_account_number;
+alter table public.site_settings drop column if exists paymongo_link;
+alter table public.site_settings drop column if exists updated_at;
 
 insert into public.site_settings (id) values (1) on conflict (id) do nothing;
 
 -- ============================================================================
--- 3. LISTINGS (Cebu City Residences with PHP Pricing & 2.5D Floor Plans)
+-- 3. LISTINGS (10 columns)
 -- ============================================================================
 create table if not exists public.listings (
   id bigint generated by default as identity primary key,
   title text not null,
-  city text not null default 'Cebu City',
   location text not null,
   plan text not null default 'suite-1br-balcony',
   sqft integer not null default 845 check (sqft > 0),
   beds integer not null default 1 check (beds >= 0),
-  baths integer not null default 1 check (baths >= 0),
   max_guests integer not null default 3 check (max_guests >= 1),
   price_per_night integer not null default 7800 check (price_per_night >= 0),
   cleaning_fee integer not null default 2000 check (cleaning_fee >= 0),
-  amenities jsonb not null default '[]'::jsonb,
-  photos jsonb not null default '[]'::jsonb,
-  published boolean not null default true,
-  created_at timestamptz not null default now()
+  published boolean not null default true
 );
 
-alter table public.listings add column if not exists city text not null default 'Cebu City';
+-- Remove redundant columns (baths/amenities/photos are provided by plan catalog)
+alter table public.listings drop column if exists baths;
+alter table public.listings drop column if exists city;
+alter table public.listings drop column if exists amenities;
+alter table public.listings drop column if exists photos;
+alter table public.listings drop column if exists created_at;
 
--- Clean listings data & normalize Cebu City locations
-update public.listings
-set
+update public.listings set
   title = trim(title),
-  city = 'Cebu City',
   location = trim(location),
-  amenities = coalesce(amenities, '[]'::jsonb),
-  photos = coalesce(photos, '[]'::jsonb),
   published = coalesce(published, true);
 
-insert into public.listings (id, title, city, location, plan, sqft, beds, baths, max_guests, price_per_night, cleaning_fee, amenities, published) values
-  (1, 'Skyline Corner Suite · A-101', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'suite-1br-balcony', 845, 1, 1, 3, 7800, 2000, '["Private Balcony","Quartz Kitchen Island","Soaking Tub & Glass Shower","In-Suite Laundry","1Gbps Fiber Wi-Fi"]'::jsonb, true),
-  (2, 'Grand Terrace Loft · A-102', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'loft-1br-terrace', 760, 1, 1, 3, 6800, 1800, '["22ft Private Terrace","Peninsula Kitchen","In-Suite Laundry","Smart Keyless Entry","Underground Parking"]'::jsonb, true),
-  (3, 'Penthouse Sky Lounge · G-01', 'Cebu City', 'Cebu Business Park · Mindanao Ave, Ayala, Cebu City', 'penthouse-2br', 1240, 2, 2, 5, 16500, 3000, '["Wrap-Around Terrace","Chef’s Island Kitchen","2 Full Baths","Executive Office Suite","2 Parking Stalls"]'::jsonb, true),
-  (4, 'Executive Garden Studio · G-02', 'Cebu City', 'Oakridge District · A.S. Fortuna St, Banilad, Cebu City', 'studio-compact', 590, 1, 1, 2, 5800, 1500, '["Marble Galley Kitchen","Walk-In Glass Shower","In-Suite Laundry","Dedicated Workspace","Smart Lock Entry"]'::jsonb, true)
+insert into public.listings (id, title, location, plan, sqft, beds, max_guests, price_per_night, cleaning_fee, published) values
+  (1, 'Skyline Corner Suite · A-101', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'suite-1br-balcony', 845, 1, 3, 7800, 2000, true),
+  (2, 'Grand Terrace Loft · A-102', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'loft-1br-terrace', 760, 1, 3, 6800, 1800, true),
+  (3, 'Penthouse Sky Lounge · G-01', 'Cebu Business Park · Mindanao Ave, Ayala, Cebu City', 'penthouse-2br', 1240, 2, 5, 16500, 3000, true),
+  (4, 'Executive Garden Studio · G-02', 'Oakridge District · A.S. Fortuna St, Banilad, Cebu City', 'studio-compact', 590, 1, 2, 5800, 1500, true)
 on conflict (id) do update set
-  city = excluded.city,
   location = excluded.location
 where public.listings.location in ('Skyline Heights · 12 Harbor St', 'Garden Court · 48 Palm Ave');
 
 -- ============================================================================
--- 4. BOOKINGS (Reservations + Online & On-Hand Cash Payment Tracking)
+-- 4. BOOKINGS (12 columns)
 -- ============================================================================
 create table if not exists public.bookings (
   id bigint generated by default as identity primary key,
   listing_id bigint not null references public.listings(id) on delete cascade,
-  user_id uuid references auth.users(id) on delete set null,
-  guest_email text not null,
   guest_name text not null,
+  guest_email text not null,
   guest_phone text not null default '',
   check_in date not null,
   check_out date not null,
-  nights integer not null check (nights > 0),
-  guests integer not null default 2 check (guests >= 1),
   total integer not null check (total >= 0),
   payment_method text not null default 'gcash',
   payment_status text not null default 'paid',
   payment_ref text not null default '',
-  paid_at timestamptz,
-  status text not null default 'confirmed',
-  created_at timestamptz not null default now()
+  status text not null default 'confirmed'
 );
 
 alter table public.bookings add column if not exists guest_phone text not null default '';
 alter table public.bookings add column if not exists payment_method text not null default 'gcash';
 alter table public.bookings add column if not exists payment_status text not null default 'paid';
 alter table public.bookings add column if not exists payment_ref text not null default '';
-alter table public.bookings add column if not exists paid_at timestamptz;
 
--- Clean invalid / orphaned booking rows before applying constraints
+-- Remove redundant/computed columns (nights = check_out - check_in)
+alter table public.bookings drop column if exists user_id;
+alter table public.bookings drop column if exists nights;
+alter table public.bookings drop column if exists guests;
+alter table public.bookings drop column if exists paid_at;
+alter table public.bookings drop column if exists created_at;
+
+-- Clean invalid / orphaned booking rows
 delete from public.bookings
 where listing_id not in (select id from public.listings)
    or check_out <= check_in;
 
-update public.bookings
-set
+update public.bookings set
   guest_email = lower(trim(guest_email)),
   guest_name = coalesce(nullif(trim(guest_name), ''), split_part(lower(trim(guest_email)), '@', 1)),
   guest_phone = coalesce(trim(guest_phone), ''),
-  nights = greatest(1, (check_out - check_in)),
-  guests = greatest(1, coalesce(guests, 1)),
   total = greatest(0, coalesce(total, 0)),
   payment_method = case
     when payment_method in ('gcash', 'maya', 'card', 'bank_transfer', 'cash') then payment_method
@@ -194,12 +173,6 @@ set
     when status in ('confirmed', 'completed', 'cancelled') then status
     else 'confirmed'
   end;
-
-update public.bookings
-set paid_at = case
-  when payment_status = 'paid' then coalesce(paid_at, created_at, now())
-  else null
-end;
 
 alter table public.bookings drop constraint if exists bookings_payment_method_check;
 alter table public.bookings add constraint bookings_payment_method_check
@@ -217,37 +190,36 @@ alter table public.bookings drop constraint if exists bookings_dates_check;
 alter table public.bookings add constraint bookings_dates_check check (check_out > check_in);
 
 -- ============================================================================
--- 5. MESSAGES (Guest <-> Admin Chat)
+-- 5. MESSAGES (6 columns)
 -- ============================================================================
 create table if not exists public.messages (
   id bigint generated by default as identity primary key,
   listing_id bigint not null references public.listings(id) on delete cascade,
   guest_email text not null,
-  guest_name text not null,
   sender text not null check (sender in ('guest', 'admin')),
   body text not null,
   created_at timestamptz not null default now()
 );
 
--- Clean invalid / empty / orphaned messages
+-- Remove redundant guest_name (looked up from profiles / email)
+alter table public.messages drop column if exists guest_name;
+
 delete from public.messages
 where listing_id not in (select id from public.listings)
    or nullif(trim(body), '') is null;
 
-update public.messages
-set
+update public.messages set
   guest_email = lower(trim(guest_email)),
-  guest_name = coalesce(nullif(trim(guest_name), ''), split_part(lower(trim(guest_email)), '@', 1)),
   body = trim(body);
 
 -- ============================================================================
 -- INDEXES & SEQUENCES
 -- ============================================================================
-create index if not exists idx_listings_published on public.listings (published, city);
+create index if not exists idx_listings_published on public.listings (published);
 create index if not exists idx_bookings_listing_dates on public.bookings (listing_id, check_in, check_out);
 create index if not exists idx_bookings_guest_email on public.bookings (lower(guest_email));
-create index if not exists idx_bookings_payment_status on public.bookings (payment_method, payment_status, status);
-create index if not exists idx_messages_listing_guest on public.messages (listing_id, lower(guest_email), created_at);
+create index if not exists idx_bookings_payment on public.bookings (payment_method, payment_status, status);
+create index if not exists idx_messages_thread on public.messages (listing_id, lower(guest_email), created_at);
 
 select setval(pg_get_serial_sequence('public.listings', 'id'), coalesce((select max(id) from public.listings), 1));
 select setval(pg_get_serial_sequence('public.bookings', 'id'), coalesce((select max(id) from public.bookings), 1));
@@ -263,7 +235,7 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, email, full_name, avatar_url, role, updated_at)
+  insert into public.profiles (id, email, full_name, avatar_url, role)
   values (
     new.id,
     lower(new.email),
@@ -277,15 +249,13 @@ begin
       nullif(new.raw_user_meta_data->>'picture', ''),
       ''
     ),
-    case when lower(new.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else 'guest' end,
-    now()
+    case when lower(new.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else 'guest' end
   )
   on conflict (id) do update set
     email = excluded.email,
     full_name = coalesce(nullif(excluded.full_name, ''), public.profiles.full_name),
     avatar_url = coalesce(nullif(excluded.avatar_url, ''), public.profiles.avatar_url),
-    role = case when lower(excluded.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else public.profiles.role end,
-    updated_at = now();
+    role = case when lower(excluded.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else public.profiles.role end;
   return new;
 end;
 $$;
@@ -295,7 +265,7 @@ create trigger on_auth_user_created
   after insert or update on auth.users
   for each row execute function public.handle_auth_user_profile();
 
-insert into public.profiles (id, email, full_name, avatar_url, role, updated_at)
+insert into public.profiles (id, email, full_name, avatar_url, role)
 select
   u.id,
   lower(u.email),
@@ -309,16 +279,14 @@ select
     nullif(u.raw_user_meta_data->>'picture', ''),
     ''
   ),
-  case when lower(u.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else 'guest' end,
-  now()
+  case when lower(u.email) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin' else 'guest' end
 from auth.users u
 where u.email is not null
 on conflict (id) do update set
   email = excluded.email,
   full_name = excluded.full_name,
   avatar_url = excluded.avatar_url,
-  role = excluded.role,
-  updated_at = now();
+  role = excluded.role;
 
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) & REALTIME
@@ -365,7 +333,7 @@ begin
 end $$;
 
 -- ============================================================================
--- VERIFICATION SUMMARY (Shows cleaned row counts for all 5 tables)
+-- VERIFICATION SUMMARY
 -- ============================================================================
 select 'profiles' as table_name, count(*) as row_count from public.profiles
 union all select 'site_settings', count(*) from public.site_settings

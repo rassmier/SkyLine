@@ -134,24 +134,28 @@ function dbWrite(fn) {
 
 async function dbInsertBooking(bk) {
   if (!SUPA || !SUPA_OK) return;
-  const baseRow = {
-    listing_id: bk.listing_id, user_id: bk.user_id, guest_email: bk.guest_email,
-    guest_name: bk.guest_name, check_in: bk.check_in, check_out: bk.check_out,
-    nights: bk.nights, guests: bk.guests, total: bk.total, status: bk.status
-  };
-  const fullRow = {
-    ...baseRow,
+  const leanRow = {
+    listing_id: bk.listing_id,
+    guest_name: bk.guest_name,
+    guest_email: bk.guest_email,
     guest_phone: bk.guest_phone || '',
+    check_in: bk.check_in,
+    check_out: bk.check_out,
+    total: bk.total,
     payment_method: bk.payment_method || 'gcash',
     payment_status: bk.payment_status || 'paid',
     payment_ref: bk.payment_ref || '',
-    paid_at: bk.paid_at || null
+    status: bk.status || 'confirmed'
   };
   try {
-    const res = await SUPA.from('bookings').insert(fullRow);
+    const res = await SUPA.from('bookings').insert(leanRow);
     if (res && res.error) {
-      console.warn('[Skyline DB] Full booking insert failed, falling back to base columns. Run updated supabase_schema.sql to persist payment fields in Supabase:', res.error.message);
-      const fb = await SUPA.from('bookings').insert(baseRow);
+      console.warn('[Skyline DB] Lean booking insert failed, trying legacy columns:', res.error.message);
+      const fb = await SUPA.from('bookings').insert({
+        listing_id: bk.listing_id, guest_email: bk.guest_email, guest_name: bk.guest_name,
+        check_in: bk.check_in, check_out: bk.check_out, nights: bk.nights || 1,
+        guests: bk.guests || 2, total: bk.total, status: bk.status || 'confirmed'
+      });
       if (fb && fb.error) console.warn('[Skyline DB]', fb.error.message);
     }
   } catch (err) { console.warn('[Skyline DB]', err); }
@@ -170,8 +174,7 @@ async function syncProfileToSupabase(u) {
       email: u.email.toLowerCase(),
       full_name: u.full_name || u.email.split('@')[0],
       avatar_url: u.avatar_url || '',
-      role: isAdminEmail(u.email) ? 'admin' : 'guest',
-      updated_at: new Date().toISOString()
+      role: isAdminEmail(u.email) ? 'admin' : 'guest'
     };
     const { error } = await SUPA.from('profiles').upsert(row, { onConflict: 'id' });
     if (error) console.warn('[Skyline] Profile sync:', error.message);
@@ -202,22 +205,16 @@ async function syncFromSupabase(rerender = false) {
       const r = stR.data;
       if (!S.settings) S.settings = {};
       S.settings.contact = {
-        name: r.admin_name || contactCfg().name,
+        ...contactCfg(),
         phone: r.admin_phone || contactCfg().phone,
-        landline: r.admin_landline || contactCfg().landline,
         email: r.admin_email || contactCfg().email,
-        office: r.office_address || contactCfg().office,
-        hours: r.support_hours || contactCfg().hours
+        office: r.office_address || contactCfg().office
       };
       S.settings.payment = {
+        ...paymentCfg(),
         gcashNumber: r.gcash_number || paymentCfg().gcashNumber,
-        gcashName: r.gcash_name || paymentCfg().gcashName,
-        mayaNumber: r.maya_number || paymentCfg().mayaNumber,
-        mayaName: r.maya_name || paymentCfg().mayaName,
-        bankName: r.bank_name || paymentCfg().bankName,
-        bankAccountName: r.bank_account_name || paymentCfg().bankAccountName,
-        bankAccountNumber: r.bank_account_number || paymentCfg().bankAccountNumber,
-        paymongoLink: r.paymongo_link || ''
+        mayaNumber: r.maya_number || r.gcash_number || paymentCfg().mayaNumber,
+        bankAccountNumber: r.bank_account || r.bank_account_number || paymentCfg().bankAccountNumber
       };
     }
     if (liR.data && liR.data.length) {
@@ -226,8 +223,8 @@ async function syncFromSupabase(rerender = false) {
         id: Number(l.id),
         location: normalizeLocation(l),
         sqft: Number(l.sqft) || planOf(l).sqft,
-        beds: Number(l.beds) || 1,
-        baths: Number(l.baths) || 1,
+        beds: Number(l.beds) || planOf(l).beds,
+        baths: Number(l.baths) || planOf(l).baths,
         max_guests: Number(l.max_guests) || 2,
         price_per_night: Number(l.price_per_night) || 6800,
         cleaning_fee: Number(l.cleaning_fee) || 1800,
@@ -235,6 +232,9 @@ async function syncFromSupabase(rerender = false) {
         amenities: amenitiesOf(l),
         published: l.published !== false
       }));
+    }
+    if (!prR.error && Array.isArray(prR.data) && prR.data.length) {
+      S.profiles = prR.data;
     }
     if (!bkR.error && Array.isArray(bkR.data)) {
       const prevMap = {};
@@ -247,22 +247,30 @@ async function syncFromSupabase(rerender = false) {
           ...b,
           id: Number(b.id),
           listing_id: Number(b.listing_id),
-          nights: Number(b.nights),
-          guests: Number(b.guests),
+          nights: Number(b.nights) || Math.max(1, daysBetween(b.check_in, b.check_out)),
+          guests: Number(b.guests) || (localMatch && localMatch.guests) || 2,
           total: Number(b.total),
           guest_phone: b.guest_phone || (localMatch && localMatch.guest_phone) || '',
           payment_method: b.payment_method || (localMatch && localMatch.payment_method) || 'gcash',
           payment_status: b.payment_status || (localMatch && localMatch.payment_status) || 'paid',
-          payment_ref: b.payment_ref || (localMatch && localMatch.payment_ref) || '',
-          paid_at: b.paid_at || (localMatch && localMatch.paid_at) || b.created_at || T
+          payment_ref: b.payment_ref || (localMatch && localMatch.payment_ref) || ''
         };
       });
     }
     if (!msR.error && Array.isArray(msR.data)) {
-      S.messages = msR.data.map(m => ({ ...m, id: Number(m.id), listing_id: Number(m.listing_id), created_at: (m.created_at || T).slice(0, 16).replace('T', ' ') }));
-    }
-    if (!prR.error && Array.isArray(prR.data) && prR.data.length) {
-      S.profiles = prR.data;
+      const profByEmail = {};
+      (S.profiles || []).forEach(p => { profByEmail[String(p.email || '').toLowerCase()] = p.full_name; });
+      S.messages = msR.data.map(m => {
+        const em = String(m.guest_email || '').toLowerCase();
+        return {
+          ...m,
+          id: Number(m.id),
+          listing_id: Number(m.listing_id),
+          guest_email: em,
+          guest_name: m.guest_name || profByEmail[em] || em.split('@')[0],
+          created_at: (m.created_at || T).slice(0, 16).replace('T', ' ')
+        };
+      });
     }
     saveLocal();
     if (rerender) render();
@@ -1048,7 +1056,7 @@ function sendMessage(ev, key, asAdmin) {
   S.messages.push(msg);
   saveLocal();
   dbWrite(sb => sb.from('messages').insert({
-    listing_id: msg.listing_id, guest_email: msg.guest_email, guest_name: msg.guest_name,
+    listing_id: msg.listing_id, guest_email: msg.guest_email,
     sender: msg.sender, body: msg.body
   }));
   render();
@@ -1201,21 +1209,11 @@ function syncSiteSettingsToSupabase() {
   dbWrite(sb => sb.from('site_settings').upsert({
     id: 1,
     city: cfg().CITY || 'Cebu City, Philippines',
-    admin_name: c.name,
     admin_phone: c.phone,
-    admin_landline: c.landline,
     admin_email: c.email,
     office_address: c.office,
-    support_hours: c.hours,
     gcash_number: p.gcashNumber,
-    gcash_name: p.gcashName,
-    maya_number: p.mayaNumber,
-    maya_name: p.mayaName,
-    bank_name: p.bankName,
-    bank_account_name: p.bankAccountName,
-    bank_account_number: p.bankAccountNumber,
-    paymongo_link: p.paymongoLink || '',
-    updated_at: new Date().toISOString()
+    bank_account: `${p.bankName} \u00B7 ${p.bankAccountNumber} (${p.bankAccountName})`
   }, { onConflict: 'id' }));
 }
 
@@ -1315,9 +1313,8 @@ function updateBookingStatus(id, st) {
 function updatePaymentStatus(id, st) {
   const b = S.bookings.find(x => x.id == id); if (!b) return;
   b.payment_status = st;
-  b.paid_at = st == 'paid' ? new Date().toISOString() : null;
   saveLocal();
-  dbWrite(sb => sb.from('bookings').update({ payment_status: st, paid_at: b.paid_at }).eq('id', id));
+  dbWrite(sb => sb.from('bookings').update({ payment_status: st }).eq('id', id));
   showToast(`Payment #${id} marked as ${PAY_STATUS_LABELS[st] || st}`);
   render();
 }
@@ -1362,26 +1359,30 @@ function openListingForm(id) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const cat = PLAN_CATALOG[fd.get('plan')] || PLAN_CATALOG['suite-1br-balcony'];
-    const row = {
+    const dbRow = {
       title: String(fd.get('title')).trim(),
       location: String(fd.get('location')).trim(),
       plan: cat.key,
       sqft: +fd.get('sqft') || cat.sqft,
-      beds: cat.beds, baths: cat.baths,
+      beds: cat.beds,
       max_guests: Math.max(1, +fd.get('guests') || 2),
       price_per_night: Math.max(500, +fd.get('price') || 6800),
       cleaning_fee: Math.max(0, +fd.get('cleaning') || 0),
-      amenities: ex ? ex.amenities : [...cat.defaultAmenities],
-      photos: (ex && ex.plan == cat.key) ? ex.photos : cat.defaultPhotos.map(x => ({ ...x })),
       published: fd.get('published') == 'on'
+    };
+    const row = {
+      ...dbRow,
+      baths: cat.baths,
+      amenities: ex ? ex.amenities : [...cat.defaultAmenities],
+      photos: (ex && ex.plan == cat.key) ? ex.photos : cat.defaultPhotos.map(x => ({ ...x }))
     };
     if (ex) {
       Object.assign(ex, row);
-      dbWrite(sb => sb.from('listings').update(row).eq('id', ex.id));
+      dbWrite(sb => sb.from('listings').update(dbRow).eq('id', ex.id));
     } else {
       const nl = { id: nid(S.listings), ...row };
       S.listings.push(nl);
-      dbWrite(sb => sb.from('listings').insert(row));
+      dbWrite(sb => sb.from('listings').insert(dbRow));
     }
     saveLocal(); closeModal(); render();
     showToast(ex ? 'Listing updated' : 'Listing added');
