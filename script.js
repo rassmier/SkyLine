@@ -22,8 +22,8 @@ const LEGACY_CEBU_LOCS = {
   3: 'Cebu Business Park \u00B7 Mindanao Ave, Ayala, Cebu City',
   4: 'Oakridge District \u00B7 A.S. Fortuna St, Banilad, Cebu City'
 };
-const PAY_LABELS = { gcash: 'GCash', maya: 'Maya', card: 'Credit / Debit Card', bank_transfer: 'Bank Transfer' };
-const PAY_STATUS_LABELS = { paid: 'Paid', pending_verification: 'Pending Verification', unpaid: 'Unpaid', refunded: 'Refunded' };
+const PAY_LABELS = { gcash: 'GCash', maya: 'Maya', card: 'Credit / Debit Card', bank_transfer: 'Bank Transfer', cash: 'On-Hand Cash' };
+const PAY_STATUS_LABELS = { paid: 'Paid', pay_on_arrival: 'Pay on Arrival', pending_verification: 'Pending Verification', unpaid: 'Unpaid', refunded: 'Refunded' };
 
 const cfg = () => window.SKYLINE_CONFIG || { SUPABASE_URL: '', SUPABASE_ANON_KEY: '', ADMIN_EMAILS: ['rassmier72@gmail.com', 'admin@skyline.test'] };
 const contactCfg = () => ({
@@ -145,7 +145,7 @@ async function dbInsertBooking(bk) {
     payment_method: bk.payment_method || 'gcash',
     payment_status: bk.payment_status || 'paid',
     payment_ref: bk.payment_ref || '',
-    paid_at: bk.paid_at || new Date().toISOString()
+    paid_at: bk.paid_at || null
   };
   try {
     const res = await SUPA.from('bookings').insert(fullRow);
@@ -511,13 +511,14 @@ function renderFooter() {
         </div>
       </div>
       <div class="footer-col">
-        <h4>Online Payments Accepted</h4>
-        <p>Instant online checkout in Philippine Pesos (\u20B1) with digital booking receipts.</p>
+        <h4>Payments Accepted</h4>
+        <p>Pay online in Philippine Pesos (\u20B1) or settle with on-hand cash upon Cebu check-in.</p>
         <div class="pay-chips">
           <span class="pay-chip">GCash</span>
           <span class="pay-chip">Maya</span>
           <span class="pay-chip">Visa / Mastercard</span>
           <span class="pay-chip">BPI / InstaPay</span>
+          <span class="pay-chip">On-Hand Cash</span>
         </div>
       </div>
     </div>
@@ -663,8 +664,8 @@ function renderDetail() {
           <div class="book-line total"><span>Total</span><span>${M(q.total)}</span></div>
         </div>` : `<div class="err">${E(q.err)}</div>`}
 
-        <button type="button" class="btn" id="btn-book" style="width:100%;height:42px" ${q.ok ? '' : 'disabled'} onclick="bookNow(${l.id})">Book &amp; Pay Online</button>
-        <div style="font-size:11.5px;color:var(--muted);text-align:center">GCash \u00B7 Maya \u00B7 Visa / Mastercard \u00B7 Bank Transfer</div>
+        <button type="button" class="btn" id="btn-book" style="width:100%;height:42px" ${q.ok ? '' : 'disabled'} onclick="bookNow(${l.id})">Book &amp; Choose Payment</button>
+        <div style="font-size:11.5px;color:var(--muted);text-align:center">GCash \u00B7 Maya \u00B7 Card \u00B7 Bank \u00B7 On-Hand Cash</div>
         <button type="button" class="btn ghost" style="width:100%" onclick="askHost(${l.id})">Ask Host a Question</button>
 
         <div class="admin-contact-box">
@@ -738,6 +739,16 @@ function renderPayMethodFields(method, total) {
       <button type="button" class="btn sm ghost" onclick="fillDemoRef('BPI')">Demo Ref</button>
     </div>`;
   }
+  if (method == 'cash') {
+    const c = contactCfg();
+    return `<div>
+      <div style="font-size:13px;font-weight:600;color:var(--text)">Pay ${M(total)} On-Hand Cash at Check-In</div>
+      <div class="pay-acct-line"><span><strong>Cebu Check-In Desk</strong><span class="sub" style="margin:0">${E(c.office)}</span></span></div>
+      <div class="pay-note">Your residence is reserved right away. Hand over <strong style="color:var(--text)">${M(total)} in cash</strong> to our Cebu admin upon arrival (${E(c.phone)}). Status will remain <em>Pay on Arrival</em> until collected.</div>
+      <label for="cash-note">Preferred Arrival Time / Cash Note (optional)</label>
+      <input id="cash-note" name="cash_note" placeholder="e.g. Arriving 2:00 PM at Cebu IT Park">
+    </div>`;
+  }
   return `<div>
     <label for="card-name" style="margin-top:0">Cardholder Name</label>
     <input id="card-name" name="card_name" value="${E(me ? me.full_name : '')}" placeholder="Juan Dela Cruz" required>
@@ -771,16 +782,17 @@ function openPaymentModal(listingId) {
   const p = paymentCfg();
   const c = contactCfg();
   const methods = [
-    ['gcash', 'GC', 'GCash', 'Instant e-wallet'],
-    ['maya', 'MY', 'Maya', 'Wallet & QR Ph'],
-    ['card', 'VISA', 'Credit / Debit', 'Visa & Mastercard'],
-    ['bank_transfer', 'BPI', 'Bank Transfer', 'InstaPay / PESONet']
+    ['gcash', 'GC', 'GCash', 'Instant e-wallet', false],
+    ['maya', 'MY', 'Maya', 'Wallet & QR Ph', false],
+    ['card', 'VISA', 'Credit / Debit', 'Visa & Mastercard', false],
+    ['bank_transfer', 'BPI', 'Bank Transfer', 'InstaPay / PESONet', false],
+    ['cash', 'CASH', 'On-Hand Cash', 'Pay in cash upon check-in in Cebu City', true]
   ];
   const m = $('#modal');
   m.innerHTML = `<div class="mod wide" role="dialog" aria-modal="true">
     <div>
       <div class="mod-head">
-        <h3>Online Payment &amp; Booking</h3>
+        <h3>Payment &amp; Booking</h3>
         <button type="button" class="mod-x" onclick="closeModal()" aria-label="Close">&times;</button>
       </div>
       <div class="pay-summary">
@@ -796,10 +808,10 @@ function openPaymentModal(listingId) {
         <label for="pay-phone" style="margin-top:0">Your Contact Number (for Cebu check-in coordination)</label>
         <input id="pay-phone" name="guest_phone" type="tel" placeholder="+63 9XX XXX XXXX" value="${E(UI.lastGuestPhone || '')}" required>
 
-        <label>Select Online Payment Method</label>
+        <label>Select Payment Method</label>
         <div class="pay-methods" id="pay-methods">
-          ${methods.map(([k, badge, title, sub]) => `
-            <button type="button" class="pay-opt ${UI.payMethod == k ? 'on' : ''}" data-pm="${k}" onclick="selectPayMethod('${k}',${q.total})">
+          ${methods.map(([k, badge, title, sub, full]) => `
+            <button type="button" class="pay-opt ${UI.payMethod == k ? 'on' : ''} ${full ? 'full' : ''}" data-pm="${k}" onclick="selectPayMethod('${k}',${q.total})">
               <span class="pay-badge ${k == 'bank_transfer' ? 'bank' : k}">${badge}</span>
               <span class="pay-opt-txt"><strong>${title}</strong><span>${sub}</span></span>
             </button>`).join('')}
@@ -814,7 +826,7 @@ function openPaymentModal(listingId) {
 
         <div class="mod-foot">
           <button type="button" class="btn ghost" onclick="closeModal()">Cancel</button>
-          <button type="submit" class="btn" id="pay-submit">Pay ${M(q.total)} &amp; Confirm</button>
+          <button type="submit" class="btn" id="pay-submit">${UI.payMethod == 'cash' ? `Confirm Booking (${M(q.total)} Cash)` : `Pay ${M(q.total)} &amp; Confirm`}</button>
         </div>
       </form>
     </div>
@@ -835,7 +847,14 @@ function openPaymentModal(listingId) {
 
     let payRef = '';
     let payStatus = 'paid';
-    if (UI.payMethod == 'card') {
+    let paidAt = new Date().toISOString();
+    if (UI.payMethod == 'cash') {
+      const note = String(fd.get('cash_note') || '').trim();
+      const code = `CASH-${Math.floor(100000 + Math.random() * 899999)}`;
+      payRef = note ? `${code} (${note.slice(0, 40)})` : code;
+      payStatus = 'pay_on_arrival';
+      paidAt = null;
+    } else if (UI.payMethod == 'card') {
       const cardNum = String(fd.get('card_num') || '').replace(/\D/g, '');
       const cardExp = String(fd.get('card_exp') || '').trim();
       const cardCvv = String(fd.get('card_cvv') || '').replace(/\D/g, '');
@@ -852,16 +871,15 @@ function openPaymentModal(listingId) {
 
     const btn = $('#pay-submit');
     btn.disabled = true;
-    btn.textContent = 'Processing payment...';
+    btn.textContent = UI.payMethod == 'cash' ? 'Confirming booking...' : 'Processing payment...';
 
     setTimeout(() => {
-      const nowIso = new Date().toISOString();
       const bk = {
         id: nid(S.bookings), listing_id: l.id, user_id: me.id || null,
         guest_email: me.email, guest_name: me.full_name, guest_phone: phone,
         check_in: UI.checkIn, check_out: UI.checkOut, nights: q.nights,
         guests: UI.guests, total: q.total,
-        payment_method: UI.payMethod, payment_status: payStatus, payment_ref: payRef, paid_at: nowIso,
+        payment_method: UI.payMethod, payment_status: payStatus, payment_ref: payRef, paid_at: paidAt,
         status: 'confirmed', created_at: T
       };
       S.bookings.unshift(bk);
@@ -870,7 +888,7 @@ function openPaymentModal(listingId) {
       UI.view = 'bookings';
       render();
       openReceiptModal(bk.id);
-      showToast(`Payment confirmed (${PAY_LABELS[bk.payment_method] || bk.payment_method})`);
+      showToast(bk.payment_method == 'cash' ? 'Booking confirmed (On-Hand Cash on arrival)' : `Payment confirmed (${PAY_LABELS[bk.payment_method] || bk.payment_method})`);
     }, 550);
   };
 }
@@ -880,6 +898,8 @@ function selectPayMethod(method, total) {
   document.querySelectorAll('#pay-methods .pay-opt').forEach(b => b.classList.toggle('on', b.dataset.pm == method));
   const panel = $('#pay-panel');
   if (panel) panel.innerHTML = renderPayMethodFields(method, total);
+  const btn = $('#pay-submit');
+  if (btn) btn.textContent = method == 'cash' ? `Confirm Booking (${M(total)} Cash)` : `Pay ${M(total)} & Confirm`;
 }
 
 function openReceiptModal(bookingId) {
@@ -901,7 +921,7 @@ function openReceiptModal(bookingId) {
         <div class="receipt-row"><span>Guest</span><strong>${E(b.guest_name)}${b.guest_phone ? ' \u00B7 ' + E(b.guest_phone) : ''}</strong></div>
         <div class="receipt-row"><span>Payment Method</span><strong>${E(PAY_LABELS[b.payment_method] || b.payment_method || 'GCash')}</strong></div>
         <div class="receipt-row"><span>Reference No.</span><strong>${E(b.payment_ref || 'SKY-' + b.id)}</strong></div>
-        <div class="receipt-row total"><span>Amount Paid</span><strong style="color:var(--gold)">${M(b.total)}</strong></div>
+        <div class="receipt-row total"><span>${b.payment_status == 'pay_on_arrival' ? 'Cash Due on Arrival' : 'Amount Paid'}</span><strong style="color:var(--gold)">${M(b.total)}</strong></div>
       </div>
       <div class="pay-note" style="margin-top:12px">For check-in instructions in Cebu City, contact Skyline Admin at <strong style="color:var(--text)">${E(c.phone)}</strong>.</div>
       <div class="mod-foot">
@@ -1058,10 +1078,11 @@ function renderAdmin() {
   if (UI.adminTab == 'overview') {
     const rev = S.bookings.filter(b => b.status != 'cancelled').reduce((a, b) => a + b.total, 0);
     const paidCnt = S.bookings.filter(b => (b.payment_status || 'paid') == 'paid' && b.status != 'cancelled').length;
+    const cashDueCnt = S.bookings.filter(b => b.payment_status == 'pay_on_arrival' && b.status != 'cancelled').length;
     const activeBk = S.bookings.filter(b => b.status == 'confirmed').length;
     const liveLi = S.listings.filter(l => l.published !== false).length;
     content = `<div class="kpis">
-        <div class="kpi"><span>Total Revenue</span><strong>${M(rev)}</strong><small>${paidCnt} paid online booking${paidCnt == 1 ? '' : 's'}</small></div>
+        <div class="kpi"><span>Total Revenue</span><strong>${M(rev)}</strong><small>${paidCnt} paid${cashDueCnt ? ` \u00B7 ${cashDueCnt} cash on arrival` : ''}</small></div>
         <div class="kpi"><span>Active Bookings</span><strong>${activeBk}</strong><small>${S.bookings.length} total bookings</small></div>
         <div class="kpi"><span>Cebu Listings</span><strong>${liveLi}</strong><small>${S.listings.length} total residences</small></div>
         <div class="kpi"><span>Registered Users</span><strong>${S.profiles.length}</strong><small>Synced to Supabase profiles</small></div>
@@ -1244,7 +1265,7 @@ function toggleAdminNav(force) {
 
 function renderBookingsTable(rows, title) {
   return `<div class="table-wrap"><div class="table-head"><h3>${title}</h3></div><div class="table-scroll">
-    <table><thead><tr><th>Guest</th><th>Residence</th><th>Dates</th><th>Online Payment</th><th class="r">Total</th><th class="r">Booking</th></tr></thead>
+    <table><thead><tr><th>Guest</th><th>Residence</th><th>Dates</th><th>Payment</th><th class="r">Total</th><th class="r">Booking</th></tr></thead>
     <tbody>${rows.length ? rows.map(b => {
       const l = S.listings.find(x => x.id == b.listing_id);
       const pm = PAY_LABELS[b.payment_method] || 'GCash';
@@ -1293,8 +1314,10 @@ function updateBookingStatus(id, st) {
 
 function updatePaymentStatus(id, st) {
   const b = S.bookings.find(x => x.id == id); if (!b) return;
-  b.payment_status = st; saveLocal();
-  dbWrite(sb => sb.from('bookings').update({ payment_status: st }).eq('id', id));
+  b.payment_status = st;
+  b.paid_at = st == 'paid' ? new Date().toISOString() : null;
+  saveLocal();
+  dbWrite(sb => sb.from('bookings').update({ payment_status: st, paid_at: b.paid_at }).eq('id', id));
   showToast(`Payment #${id} marked as ${PAY_STATUS_LABELS[st] || st}`);
   render();
 }

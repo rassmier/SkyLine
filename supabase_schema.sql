@@ -1,21 +1,25 @@
 -- ============================================================================
--- SKYLINE CEBU — ORGANIZED 5-TABLE SUPABASE DATABASE SCHEMA
+-- SKYLINE CEBU — CLEAN & ORGANIZED 5-TABLE SUPABASE SCHEMA + DATA CLEANUP
 -- Project: https://dwexemegrspxwoqxodel.supabase.co
 -- Tables:
 --   1. public.profiles       — Google OAuth users & roles (admin / guest)
---   2. public.site_settings  — Cebu City branding, Admin contact number & payment accounts
+--   2. public.site_settings  — Cebu City branding, Admin contact & payment accounts
 --   3. public.listings       — Cebu City residences, PHP pricing & 2.5D floor plans
---   4. public.bookings       — Guest reservations & online payment tracking
+--   4. public.bookings       — Reservations + Online & On-Hand Cash payment tracking
 --   5. public.messages       — Guest <-> Admin chat messages
 --
--- Safe to run in Supabase Dashboard -> SQL Editor (preserves existing data).
+-- Safe to run anytime in Supabase Dashboard -> SQL Editor.
+-- Cleans legacy tables, trims/normalizes rows, fixes constraints & sequences.
 -- ============================================================================
 
--- Optional cleanup of unused legacy tables from older versions
+-- 0. REMOVE UNUSED LEGACY TABLES
 drop table if exists public.maintenance_requests cascade;
 drop table if exists public.inquiries cascade;
 drop table if exists public.wishlists cascade;
 drop table if exists public.reviews cascade;
+drop table if exists public.payments cascade;
+drop table if exists public.tenants cascade;
+drop table if exists public.hosts cascade;
 drop table if exists public.units cascade;
 drop table if exists public.properties cascade;
 
@@ -47,12 +51,27 @@ create table if not exists public.profiles (
 );
 
 alter table public.profiles add column if not exists phone text not null default '';
+alter table public.profiles add column if not exists avatar_url text not null default '';
+alter table public.profiles add column if not exists updated_at timestamptz not null default now();
+
+-- Clean profiles data
+update public.profiles
+set
+  email = lower(trim(email)),
+  full_name = coalesce(nullif(trim(full_name), ''), split_part(lower(trim(email)), '@', 1)),
+  phone = coalesce(trim(phone), ''),
+  avatar_url = coalesce(trim(avatar_url), ''),
+  role = case
+    when lower(trim(email)) in ('rassmier72@gmail.com', 'admin@skyline.test') then 'admin'
+    when role in ('admin', 'guest') then role
+    else 'guest'
+  end;
+
 alter table public.profiles drop constraint if exists profiles_role_check;
-update public.profiles set role = 'guest' where role not in ('admin', 'guest');
 alter table public.profiles add constraint profiles_role_check check (role in ('admin', 'guest'));
 
 -- ============================================================================
--- 2. SITE SETTINGS (Admin Contact Number, Cebu Office & Online Payment Accounts)
+-- 2. SITE SETTINGS (Admin Contact Number, Cebu Office & Payment Accounts)
 -- ============================================================================
 create table if not exists public.site_settings (
   id integer primary key default 1 check (id = 1),
@@ -99,8 +118,28 @@ create table if not exists public.listings (
 
 alter table public.listings add column if not exists city text not null default 'Cebu City';
 
+-- Clean listings data & normalize Cebu City locations
+update public.listings
+set
+  title = trim(title),
+  city = 'Cebu City',
+  location = trim(location),
+  amenities = coalesce(amenities, '[]'::jsonb),
+  photos = coalesce(photos, '[]'::jsonb),
+  published = coalesce(published, true);
+
+insert into public.listings (id, title, city, location, plan, sqft, beds, baths, max_guests, price_per_night, cleaning_fee, amenities, published) values
+  (1, 'Skyline Corner Suite · A-101', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'suite-1br-balcony', 845, 1, 1, 3, 7800, 2000, '["Private Balcony","Quartz Kitchen Island","Soaking Tub & Glass Shower","In-Suite Laundry","1Gbps Fiber Wi-Fi"]'::jsonb, true),
+  (2, 'Grand Terrace Loft · A-102', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'loft-1br-terrace', 760, 1, 1, 3, 6800, 1800, '["22ft Private Terrace","Peninsula Kitchen","In-Suite Laundry","Smart Keyless Entry","Underground Parking"]'::jsonb, true),
+  (3, 'Penthouse Sky Lounge · G-01', 'Cebu City', 'Cebu Business Park · Mindanao Ave, Ayala, Cebu City', 'penthouse-2br', 1240, 2, 2, 5, 16500, 3000, '["Wrap-Around Terrace","Chef’s Island Kitchen","2 Full Baths","Executive Office Suite","2 Parking Stalls"]'::jsonb, true),
+  (4, 'Executive Garden Studio · G-02', 'Cebu City', 'Oakridge District · A.S. Fortuna St, Banilad, Cebu City', 'studio-compact', 590, 1, 1, 2, 5800, 1500, '["Marble Galley Kitchen","Walk-In Glass Shower","In-Suite Laundry","Dedicated Workspace","Smart Lock Entry"]'::jsonb, true)
+on conflict (id) do update set
+  city = excluded.city,
+  location = excluded.location
+where public.listings.location in ('Skyline Heights · 12 Harbor St', 'Garden Court · 48 Palm Ave');
+
 -- ============================================================================
--- 4. BOOKINGS (Guest Reservations + Online Payment Tracking)
+-- 4. BOOKINGS (Reservations + Online & On-Hand Cash Payment Tracking)
 -- ============================================================================
 create table if not exists public.bookings (
   id bigint generated by default as identity primary key,
@@ -128,18 +167,49 @@ alter table public.bookings add column if not exists payment_status text not nul
 alter table public.bookings add column if not exists payment_ref text not null default '';
 alter table public.bookings add column if not exists paid_at timestamptz;
 
+-- Clean invalid / orphaned booking rows before applying constraints
+delete from public.bookings
+where listing_id not in (select id from public.listings)
+   or check_out <= check_in;
+
+update public.bookings
+set
+  guest_email = lower(trim(guest_email)),
+  guest_name = coalesce(nullif(trim(guest_name), ''), split_part(lower(trim(guest_email)), '@', 1)),
+  guest_phone = coalesce(trim(guest_phone), ''),
+  nights = greatest(1, (check_out - check_in)),
+  guests = greatest(1, coalesce(guests, 1)),
+  total = greatest(0, coalesce(total, 0)),
+  payment_method = case
+    when payment_method in ('gcash', 'maya', 'card', 'bank_transfer', 'cash') then payment_method
+    else 'gcash'
+  end,
+  payment_status = case
+    when payment_status in ('paid', 'pay_on_arrival', 'pending_verification', 'unpaid', 'refunded') then payment_status
+    when payment_method = 'cash' then 'pay_on_arrival'
+    else 'paid'
+  end,
+  payment_ref = coalesce(trim(payment_ref), ''),
+  status = case
+    when status in ('confirmed', 'completed', 'cancelled') then status
+    else 'confirmed'
+  end;
+
+update public.bookings
+set paid_at = case
+  when payment_status = 'paid' then coalesce(paid_at, created_at, now())
+  else null
+end;
+
 alter table public.bookings drop constraint if exists bookings_payment_method_check;
-update public.bookings set payment_method = 'gcash' where payment_method not in ('gcash', 'maya', 'card', 'bank_transfer');
 alter table public.bookings add constraint bookings_payment_method_check
-  check (payment_method in ('gcash', 'maya', 'card', 'bank_transfer'));
+  check (payment_method in ('gcash', 'maya', 'card', 'bank_transfer', 'cash'));
 
 alter table public.bookings drop constraint if exists bookings_payment_status_check;
-update public.bookings set payment_status = 'paid' where payment_status not in ('paid', 'pending_verification', 'unpaid', 'refunded');
 alter table public.bookings add constraint bookings_payment_status_check
-  check (payment_status in ('paid', 'pending_verification', 'unpaid', 'refunded'));
+  check (payment_status in ('paid', 'pay_on_arrival', 'pending_verification', 'unpaid', 'refunded'));
 
 alter table public.bookings drop constraint if exists bookings_status_check;
-update public.bookings set status = 'confirmed' where status not in ('confirmed', 'completed', 'cancelled');
 alter table public.bookings add constraint bookings_status_check
   check (status in ('confirmed', 'completed', 'cancelled'));
 
@@ -159,14 +229,29 @@ create table if not exists public.messages (
   created_at timestamptz not null default now()
 );
 
+-- Clean invalid / empty / orphaned messages
+delete from public.messages
+where listing_id not in (select id from public.listings)
+   or nullif(trim(body), '') is null;
+
+update public.messages
+set
+  guest_email = lower(trim(guest_email)),
+  guest_name = coalesce(nullif(trim(guest_name), ''), split_part(lower(trim(guest_email)), '@', 1)),
+  body = trim(body);
+
 -- ============================================================================
--- INDEXES FOR FAST QUERIES
+-- INDEXES & SEQUENCES
 -- ============================================================================
 create index if not exists idx_listings_published on public.listings (published, city);
 create index if not exists idx_bookings_listing_dates on public.bookings (listing_id, check_in, check_out);
 create index if not exists idx_bookings_guest_email on public.bookings (lower(guest_email));
-create index if not exists idx_bookings_payment_status on public.bookings (payment_status, status);
+create index if not exists idx_bookings_payment_status on public.bookings (payment_method, payment_status, status);
 create index if not exists idx_messages_listing_guest on public.messages (listing_id, lower(guest_email), created_at);
+
+select setval(pg_get_serial_sequence('public.listings', 'id'), coalesce((select max(id) from public.listings), 1));
+select setval(pg_get_serial_sequence('public.bookings', 'id'), coalesce((select max(id) from public.bookings), 1));
+select setval(pg_get_serial_sequence('public.messages', 'id'), coalesce((select max(id) from public.messages), 1));
 
 -- ============================================================================
 -- AUTO-SYNC GOOGLE OAUTH USERS -> public.profiles
@@ -210,7 +295,6 @@ create trigger on_auth_user_created
   after insert or update on auth.users
   for each row execute function public.handle_auth_user_profile();
 
--- Backfill existing Google OAuth users
 insert into public.profiles (id, email, full_name, avatar_url, role, updated_at)
 select
   u.id,
@@ -237,7 +321,7 @@ on conflict (id) do update set
   updated_at = now();
 
 -- ============================================================================
--- ROW LEVEL SECURITY (RLS)
+-- ROW LEVEL SECURITY (RLS) & REALTIME
 -- ============================================================================
 alter table public.profiles enable row level security;
 alter table public.site_settings enable row level security;
@@ -245,7 +329,6 @@ alter table public.listings enable row level security;
 alter table public.bookings enable row level security;
 alter table public.messages enable row level security;
 
--- Public read policies (marketplace listings, booked dates, admin contact/payment info)
 drop policy if exists "Public read site_settings" on public.site_settings;
 create policy "Public read site_settings" on public.site_settings for select using (true);
 
@@ -255,7 +338,6 @@ create policy "Public read listings" on public.listings for select using (true);
 drop policy if exists "Public read bookings" on public.bookings;
 create policy "Public read bookings" on public.bookings for select using (true);
 
--- Authenticated write/read policies
 drop policy if exists "Auth all profiles" on public.profiles;
 create policy "Auth all profiles" on public.profiles for all to authenticated using (true) with check (true);
 
@@ -271,9 +353,6 @@ create policy "Auth write bookings" on public.bookings for all to authenticated 
 drop policy if exists "Auth all messages" on public.messages;
 create policy "Auth all messages" on public.messages for all to authenticated using (true) with check (true);
 
--- ============================================================================
--- ENABLE REALTIME ON ALL 5 TABLES
--- ============================================================================
 do $$
 declare tbl text;
 begin
@@ -286,16 +365,10 @@ begin
 end $$;
 
 -- ============================================================================
--- SEED / UPDATE 4 CEBU CITY RESIDENCES (PHP PRICING)
+-- VERIFICATION SUMMARY (Shows cleaned row counts for all 5 tables)
 -- ============================================================================
-insert into public.listings (id, title, city, location, plan, sqft, beds, baths, max_guests, price_per_night, cleaning_fee, amenities, published) values
-  (1, 'Skyline Corner Suite · A-101', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'suite-1br-balcony', 845, 1, 1, 3, 7800, 2000, '["Private Balcony","Quartz Kitchen Island","Soaking Tub & Glass Shower","In-Suite Laundry","1Gbps Fiber Wi-Fi"]'::jsonb, true),
-  (2, 'Grand Terrace Loft · A-102', 'Cebu City', 'Cebu IT Park · Jose Maria del Mar St, Apas, Cebu City', 'loft-1br-terrace', 760, 1, 1, 3, 6800, 1800, '["22ft Private Terrace","Peninsula Kitchen","In-Suite Laundry","Smart Keyless Entry","Underground Parking"]'::jsonb, true),
-  (3, 'Penthouse Sky Lounge · G-01', 'Cebu City', 'Cebu Business Park · Mindanao Ave, Ayala, Cebu City', 'penthouse-2br', 1240, 2, 2, 5, 16500, 3000, '["Wrap-Around Terrace","Chef’s Island Kitchen","2 Full Baths","Executive Office Suite","2 Parking Stalls"]'::jsonb, true),
-  (4, 'Executive Garden Studio · G-02', 'Cebu City', 'Oakridge District · A.S. Fortuna St, Banilad, Cebu City', 'studio-compact', 590, 1, 1, 2, 5800, 1500, '["Marble Galley Kitchen","Walk-In Glass Shower","In-Suite Laundry","Dedicated Workspace","Smart Lock Entry"]'::jsonb, true)
-on conflict (id) do update set
-  city = excluded.city,
-  location = excluded.location
-where public.listings.location in ('Skyline Heights · 12 Harbor St', 'Garden Court · 48 Palm Ave');
-
-select setval(pg_get_serial_sequence('public.listings', 'id'), coalesce((select max(id) from public.listings), 1));
+select 'profiles' as table_name, count(*) as row_count from public.profiles
+union all select 'site_settings', count(*) from public.site_settings
+union all select 'listings', count(*) from public.listings
+union all select 'bookings', count(*) from public.bookings
+union all select 'messages', count(*) from public.messages;
